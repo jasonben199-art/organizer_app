@@ -1,197 +1,382 @@
 import 'dart:io';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 
 void main() => runApp(const OrganizerApp());
 
-class OrganizerApp extends StatelessWidget {
+class OrganizerApp extends StatefulWidget {
   const OrganizerApp({super.key});
+  @override
+  State<OrganizerApp> createState() => _OrganizerAppState();
+}
+
+class _OrganizerAppState extends State<OrganizerApp> {
+  bool isDark = true;
+  Color themeColor = const Color(0xFF8B5CF6);
+  bool showOnboarding = true;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'Downloads Organizer',
       theme: ThemeData(
-        fontFamily: 'Roboto',
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF0F0C29),
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple, brightness: Brightness.dark),
+        brightness: isDark ? Brightness.dark : Brightness.light,
+        scaffoldBackgroundColor: isDark ? const Color(0xFF0F0C29) : const Color(0xFFF8F7FF),
+        colorScheme: ColorScheme.fromSeed(seedColor: themeColor, brightness: isDark ? Brightness.dark : Brightness.light),
         useMaterial3: true,
       ),
-      home: const HomePage(),
+      home: showOnboarding ? OnboardingPage(onDone: () => setState(() => showOnboarding = false), isDark: isDark) : HomePage(
+        isDark: isDark,
+        themeColor: themeColor,
+        onToggleTheme: () => setState(() => isDark = !isDark),
+        onThemeColor: (c) => setState(() => themeColor = c),
+      ),
     );
   }
 }
 
+// ---------- ONBOARDING ----------
+class OnboardingPage extends StatefulWidget {
+  final VoidCallback onDone;
+  final bool isDark;
+  const OnboardingPage({super.key, required this.onDone, required this.isDark});
+  @override
+  State<OnboardingPage> createState() => _OnboardingPageState();
+}
+class _OnboardingPageState extends State<OnboardingPage> {
+  final PageController _pc = PageController();
+  int _idx = 0;
+  @override
+  Widget build(BuildContext context) {
+    final pages = [
+      {'icon': Icons.folder_open, 'title': 'Messy Downloads?', 'desc': 'Photos, songs, PDFs and ZIPs all mixed in one folder. Finding anything is painful.'},
+      {'icon': Icons.auto_awesome, 'title': 'One Tap Sort', 'desc': 'Tap SORT MY DOWNLOADS and everything flies into Music, Videos, Pictures, Documents & Archives.'},
+      {'icon': Icons.visibility, 'title': 'Watcher + Undo', 'desc': 'Turn on Watcher to auto-sort new files. Made a mistake? Tap Undo to bring them back.'},
+    ];
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF0F0C29), Color(0xFF302B63), Color(0xFF24243E)])),
+        child: SafeArea(
+          child: Column(
+            children: [
+              Expanded(
+                child: PageView.builder(
+                  controller: _pc,
+                  onPageChanged: (i) => setState(() => _idx = i),
+                  itemCount: pages.length,
+                  itemBuilder: (c, i) {
+                    final p = pages[i];
+                    return Padding(
+                      padding: const EdgeInsets.all(28),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(padding: const EdgeInsets.all(28), decoration: BoxDecoration(color: Colors.white.withOpacity(0.12), shape: BoxShape.circle), child: Icon(p['icon'] as IconData, size: 72, color: Colors.white)),
+                          const SizedBox(height: 28),
+                          Text(p['title'] as String, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: Colors.white), textAlign: TextAlign.center),
+                          const SizedBox(height: 12),
+                          Text(p['desc'] as String, style: const TextStyle(fontSize: 16, color: Colors.white70), textAlign: TextAlign.center),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+              Row(mainAxisAlignment: MainAxisAlignment.center, children: List.generate(3, (i) => Container(margin: const EdgeInsets.all(4), width: _idx == i ? 24 : 8, height: 8, decoration: BoxDecoration(color: _idx == i ? Colors.white : Colors.white38, borderRadius: BorderRadius.circular(10))))),
+              const SizedBox(height: 20),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () { if (_idx < 2) { _pc.nextPage(duration: const Duration(milliseconds: 300), curve: Curves.easeInOut); } else { widget.onDone(); } },
+                    style: ElevatedButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.purple, padding: const EdgeInsets.symmetric(vertical: 16), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
+                    child: Text(_idx < 2 ? 'NEXT →' : 'START ORGANIZING ✨', style: const TextStyle(fontWeight: FontWeight.w900)),
+                  ),
+                ),
+              ),
+              TextButton(onPressed: widget.onDone, child: const Text('Skip', style: TextStyle(color: Colors.white70))),
+              const SizedBox(height: 12),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------- HOME ----------
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  final bool isDark;
+  final Color themeColor;
+  final VoidCallback onToggleTheme;
+  final Function(Color) onThemeColor;
+  const HomePage({super.key, required this.isDark, required this.themeColor, required this.onToggleTheme, required this.onThemeColor});
   @override
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin {
   String status = 'Ready to organize ✨';
   int sortedCount = 0;
   bool isSorting = false;
   double progress = 0;
-  final List<String> history = [];
+  String? pickedFolder;
+  bool watcherOn = false;
+  Timer? watcherTimer;
+  List<Map<String,String>> lastMoves = [];
+  List<String> history = [];
+  Map<String, int> storageStats = {};
+  List<File> duplicates = [];
 
-  final Map<String, Map<String, dynamic>> categories = {
-    'Music': {'icon': Icons.music_note, 'color': Color(0xFFEC4899), 'ext': ['mp3','wav','m4a','flac','aac','ogg']},
-    'Videos': {'icon': Icons.movie, 'color': Color(0xFFEF4444), 'ext': ['mp4','mkv','mov','avi','webm']},
-    'Pictures': {'icon': Icons.photo, 'color': Color(0xFF22C55E), 'ext': ['jpg','jpeg','png','gif','webp','heic']},
-    'Documents': {'icon': Icons.description, 'color': Color(0xFF3B82F6), 'ext': ['pdf','doc','docx','txt','xls','xlsx','ppt','pptx']},
-    'Archives': {'icon': Icons.archive, 'color': Color(0xFFF59E0B), 'ext': ['zip','rar','7z','tar','gz']},
+  Map<String, Map<String, dynamic>> categories = {
+    'Music': {'icon': Icons.music_note, 'color': const Color(0xFFEC4899), 'ext': ['mp3','wav','m4a','flac','aac','ogg']},
+    'Videos': {'icon': Icons.movie, 'color': const Color(0xFFEF4444), 'ext': ['mp4','mkv','mov','avi','webm']},
+    'Pictures': {'icon': Icons.photo, 'color': const Color(0xFF22C55E), 'ext': ['jpg','jpeg','png','gif','webp','heic']},
+    'Documents': {'icon': Icons.description, 'color': const Color(0xFF3B82F6), 'ext': ['pdf','doc','docx','txt','xls','xlsx','ppt','pptx']},
+    'Archives': {'icon': Icons.archive, 'color': const Color(0xFFF59E0B), 'ext': ['zip','rar','7z','tar','gz']},
   };
 
+  @override
+  void dispose() { watcherTimer?.cancel(); super.dispose(); }
+
+  Future<void> pickFolder() async {
+    String? dir = await FilePicker.platform.getDirectoryPath();
+    if (dir != null) setState(() { pickedFolder = dir; status = 'Folder: ${dir.split('/').last}'; });
+    await updateStats();
+  }
+
+  Future<void> updateStats() async {
+    if (pickedFolder == null) return;
+    final Map<String,int> stats = {};
+    for (final cat in categories.keys) {
+      final d = Directory('${pickedFolder!}/$cat');
+      int total = 0;
+      if (await d.exists()) {
+        await for (final e in d.list(recursive: true)) { if (e is File) { try { total += await e.length(); } catch (_) {} } }
+      }
+      stats[cat] = total;
+    }
+    setState(() => storageStats = stats);
+  }
+
+  String formatBytes(int b) {
+    if (b < 1024) return '$b B';
+    if (b < 1024*1024) return '${(b/1024).toStringAsFixed(1)} KB';
+    if (b < 1024*1024*1024) return '${(b/1024/1024).toStringAsFixed(1)} MB';
+    return '${(b/1024/1024/1024).toStringAsFixed(2)} GB';
+  }
+
   Future<void> pickAndSort() async {
-    String? dir = await FilePicker.platform.getDirectoryPath(dialogTitle: 'Pick Downloads folder');
-    if (dir == null) return;
+    if (pickedFolder == null) await pickFolder();
+    if (pickedFolder == null) return;
     setState(() { isSorting = true; progress = 0; status = 'Sorting...'; });
-
-    final folder = Directory(dir);
+    final folder = Directory(pickedFolder!);
     final files = folder.listSync().whereType<File>().toList();
-    int done = 0;
-    int moved = 0;
-
+    int done = 0; int moved = 0;
+    List<Map<String,String>> moves = [];
     for (final file in files) {
       final name = file.path.split('/').last;
       final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
-      String? target;
-      categories.forEach((cat, info) {
-        if ((info['ext'] as List).contains(ext)) target = cat;
-      });
-      target ??= 'Others';
+      String target = 'Others';
+      categories.forEach((cat, info) { if ((info['ext'] as List).contains(ext)) target = cat; });
       final destDir = Directory('${folder.path}/$target');
       if (!await destDir.exists()) await destDir.create();
-      try {
-        await file.rename('${destDir.path}/$name');
-        moved++;
-      } catch (_) {}
+      try { final newPath = '${destDir.path}/$name'; await file.rename(newPath); moves.add({'from': newPath, 'to': file.path}); moved++; } catch (_) {}
       done++;
       setState(() { progress = files.isEmpty ? 1 : done / files.length; });
     }
+    setState(() { isSorting = false; sortedCount += moved; lastMoves = moves; status = moved == 0 ? 'Nothing to sort — already clean! 🎉' : 'Sorted $moved files! 🎉'; if (moved > 0) history.insert(0, '$moved files sorted from $pickedFolder'); });
+    await updateStats();
+  }
 
-    setState(() {
-      isSorting = false;
-      sortedCount += moved;
-      status = moved == 0 ? 'Nothing to sort — already clean! 🎉' : 'Sorted $moved files! 🎉';
-      history.insert(0, '$moved files sorted from $dir');
-    });
+  Future<void> undoLast() async {
+    if (lastMoves.isEmpty) { setState(() => status = 'Nothing to undo'); return; }
+    int restored = 0;
+    for (final m in lastMoves) {
+      try { final f = File(m['from']!); if (await f.exists()) { await f.rename(m['to']!); restored++; } } catch (_) {}
+    }
+    setState(() { sortedCount = (sortedCount - restored).clamp(0, 999999); lastMoves = []; status = 'Undid $restored files ↩️'; history.insert(0, 'Undid $restored files'); });
+    await updateStats();
+  }
+
+  void toggleWatcher(bool v) {
+    setState(() => watcherOn = v);
+    watcherTimer?.cancel();
+    if (v && pickedFolder != null) {
+      status = 'Watcher ON — watching $pickedFolder 👀';
+      watcherTimer = Timer.periodic(const Duration(seconds: 5), (t) async { if (!isSorting) await pickAndSort(); });
+    } else if (v && pickedFolder == null) {
+      setState(() { watcherOn = false; status = 'Pick a folder first to turn on Watcher'; });
+    }
+  }
+
+  Future<void> findDuplicates() async {
+    if (pickedFolder == null) await pickFolder();
+    if (pickedFolder == null) return;
+    final Map<String, File> seen = {};
+    final List<File> dups = [];
+    final root = Directory(pickedFolder!);
+    await for (final e in root.list(recursive: true)) {
+      if (e is File) {
+        final name = e.path.split('/').last;
+        int size = 0; try { size = await e.length(); } catch (_) {}
+        final key = '$name-$size';
+        if (seen.containsKey(key)) { dups.add(e); } else { seen[key] = e; }
+      }
+    }
+    setState(() { duplicates = dups; status = dups.isEmpty ? 'No duplicates found ✅' : 'Found ${dups.length} duplicates!'; });
+    if (dups.isNotEmpty) {
+      showDialog(context: context, builder: (c) => AlertDialog(
+        title: Text('Found ${dups.length} duplicates'),
+        content: SizedBox(height: 200, width: 300, child: ListView(children: dups.map((f) => Text(f.path.split('/').last)).toList())),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Keep')),
+          ElevatedButton(onPressed: () async { for (final f in dups) { try { await f.delete(); } catch (_) {} } Navigator.pop(c); setState(() { duplicates = []; status = 'Duplicates cleaned 🧹'; }); await updateStats(); }, child: const Text('Delete Duplicates')),
+        ],
+      ));
+    }
+  }
+
+  Future<void> addCustomCategory() async {
+    final nameCtrl = TextEditingController();
+    final extCtrl = TextEditingController();
+    await showDialog(context: context, builder: (c) => AlertDialog(
+      title: const Text('Add Custom Category'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Name e.g. Work')),
+        TextField(controller: extCtrl, decoration: const InputDecoration(labelText: 'Extensions e.g. pdf,docx (comma separated)')),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+        ElevatedButton(onPressed: () {
+          if (nameCtrl.text.isNotEmpty) {
+            setState(() { categories[nameCtrl.text.trim()] = {'icon': Icons.folder, 'color': widget.themeColor, 'ext': extCtrl.text.split(',').map((e) => e.trim().toLowerCase()).where((e) => e.isNotEmpty).toList()}; status = 'Added ${nameCtrl.text} category ✨'; });
+          }
+          Navigator.pop(c);
+        }, child: const Text('Add')),
+      ],
+    ));
   }
 
   @override
   Widget build(BuildContext context) {
+    final isDark = widget.isDark;
     return Scaffold(
       body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft, end: Alignment.bottomRight,
-            colors: [Color(0xFF0F0C29), Color(0xFF302B63), Color(0xFF24243E)],
-          ),
-        ),
+        decoration: BoxDecoration(gradient: isDark ? const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF0F0C29), Color(0xFF302B63), Color(0xFF24243E)]) : const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFF8F7FF), Color(0xFFE0E7FF), Color(0xFFFCE7F3)])),
         child: SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(color: Colors.white.withOpacity(0.15), borderRadius: BorderRadius.circular(16)),
-                      child: const Icon(Icons.folder_special, size: 32, color: Colors.white),
-                    ),
-                    const SizedBox(width: 12),
-                    const Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Downloads', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: Colors.white)),
-                          Text('ORGANIZER', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, letterSpacing: 4, color: Colors.purpleAccent)),
-                        ],
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(color: Colors.white.withOpacity(0.12), borderRadius: BorderRadius.circular(20)),
-                      child: Text('$sortedCount sorted', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 20),
+                Row(children: [
+                  Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.white.withOpacity(0.15), borderRadius: BorderRadius.circular(16)), child: const Icon(Icons.folder_special, size: 32, color: Colors.white)),
+                  const SizedBox(width: 12),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('Downloads', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: isDark ? Colors.white : Colors.black)), Text('ORGANIZER PRO', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 3, color: widget.themeColor))])),
+                  IconButton(onPressed: widget.onToggleTheme, icon: Icon(isDark ? Icons.light_mode : Icons.dark_mode, color: isDark ? Colors.white : Colors.black)),
+                ]),
+                const SizedBox(height: 8),
+                Row(children: [
+                  _chip('$sortedCount sorted', Icons.check_circle),
+                  const SizedBox(width: 8),
+                  _chip(pickedFolder == null ? 'No folder' : pickedFolder!.split('/').last, Icons.folder),
+                  const Spacer(),
+                  _chip(watcherOn ? 'Watcher ON 👀' : 'Watcher OFF', watcherOn ? Icons.visibility : Icons.visibility_off),
+                ]),
+                const SizedBox(height: 16),
                 Container(
                   padding: const EdgeInsets.all(20),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(colors: [Color(0xFF8B5CF6), Color(0xFFEC4899)]),
-                    borderRadius: BorderRadius.circular(24),
-                    boxShadow: [BoxShadow(color: Colors.purple.withOpacity(0.4), blurRadius: 20, offset: const Offset(0, 10))],
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Your Downloads are messy?', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white)),
+                  decoration: BoxDecoration(gradient: LinearGradient(colors: [widget.themeColor, const Color(0xFFEC4899)]), borderRadius: BorderRadius.circular(24), boxShadow: [BoxShadow(color: widget.themeColor.withOpacity(0.4), blurRadius: 20, offset: const Offset(0, 10))]),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('Your Downloads are messy?', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white)),
+                    const SizedBox(height: 6),
+                    const Text('One tap sorts everything. Watcher auto-sorts new files. Undo brings them back.', style: TextStyle(color: Colors.white70)),
+                    const SizedBox(height: 14),
+                    if (isSorting) ...[
+                      ClipRRect(borderRadius: BorderRadius.circular(10), child: LinearProgressIndicator(value: progress, backgroundColor: Colors.white24, color: Colors.white, minHeight: 10)),
+                      const SizedBox(height: 8),
+                      Text('${(progress*100).toInt()}% — $status', style: const TextStyle(color: Colors.white)),
+                    ] else ...[
+                      Row(children: [
+                        Expanded(child: ElevatedButton(onPressed: pickAndSort, style: ElevatedButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.purple, padding: const EdgeInsets.symmetric(vertical: 15), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))), child: const Text('✨ SORT MY DOWNLOADS', style: TextStyle(fontWeight: FontWeight.w900)))),
+                      ]),
+                      const SizedBox(height: 8),
+                      Row(children: [
+                        Expanded(child: OutlinedButton.icon(onPressed: pickFolder, icon: const Icon(Icons.folder_open, size: 16), label: const Text('Pick Folder'), style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54)))),
+                        const SizedBox(width: 8),
+                        Expanded(child: OutlinedButton.icon(onPressed: undoLast, icon: const Icon(Icons.undo, size: 16), label: const Text('Undo'), style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54)))),
+                      ]),
                       const SizedBox(height: 6),
-                      const Text('One tap sorts everything into Music, Videos, Pictures, Documents & Archives.', style: TextStyle(color: Colors.white70)),
-                      const SizedBox(height: 16),
-                      if (isSorting) ...[
-                        LinearProgressIndicator(value: progress, backgroundColor: Colors.white24, color: Colors.white, minHeight: 8, borderRadius: BorderRadius.circular(10)),
-                        const SizedBox(height: 8),
-                        Text('${(progress * 100).toInt()}% — $status', style: const TextStyle(color: Colors.white)),
-                      ] else ...[
-                        SizedBox(
-                          width: double.infinity,
-                          child: ElevatedButton(
-                            onPressed: pickAndSort,
-                            style: ElevatedButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.purple, padding: const EdgeInsets.symmetric(vertical: 16), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
-                            child: const Text('✨ SORT MY DOWNLOADS', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Center(child: Text(status, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600))),
-                      ],
+                      Center(child: Text(status, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600), textAlign: TextAlign.center)),
                     ],
-                  ),
+                  ]),
                 ),
-                const SizedBox(height: 20),
-                const Text('Categories', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white)),
-                const SizedBox(height: 12),
+                const SizedBox(height: 16),
+                Row(children: [
+                  Expanded(child: _actionCard('Watcher', watcherOn ? 'ON — auto-sort' : 'OFF — tap to enable', Icons.visibility, () => toggleWatcher(!watcherOn), watcherOn ? Colors.green : Colors.grey)),
+                  const SizedBox(width: 10),
+                  Expanded(child: _actionCard('Duplicates', duplicates.isEmpty ? 'Find duplicates' : '${duplicates.length} found', Icons.copy_all, findDuplicates, Colors.orange)),
+                ]),
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(child: _actionCard('Custom Rule', 'Add category', Icons.add_circle, addCustomCategory, Colors.blue)),
+                  const SizedBox(width: 10),
+                  Expanded(child: _actionCard('Theme', isDark ? 'Dark • Tap for Light' : 'Light • Tap for Dark', Icons.palette, widget.onToggleTheme, widget.themeColor)),
+                ]),
+                const SizedBox(height: 18),
+                Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                  Text('Categories', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black)),
+                  TextButton(onPressed: addCustomCategory, child: const Text('+ Add')),
+                ]),
                 GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, crossAxisSpacing: 12, mainAxisSpacing: 12, childAspectRatio: 1.6),
+                  shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, crossAxisSpacing: 12, mainAxisSpacing: 12, childAspectRatio: 1.45),
                   itemCount: categories.length,
-                  itemBuilder: (context, i) {
+                  itemBuilder: (c, i) {
                     final name = categories.keys.elementAt(i);
                     final info = categories[name]!;
-                    return Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(color: Colors.white.withOpacity(0.08), borderRadius: BorderRadius.circular(18), border: Border.all(color: Colors.white.withOpacity(0.1))),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: (info['color'] as Color).withOpacity(0.2), borderRadius: BorderRadius.circular(12)), child: Icon(info['icon'] as IconData, color: info['color'] as Color)),
-                          const Spacer(),
-                          Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
-                          Text('${(info['ext'] as List).length} file types', style: const TextStyle(color: Colors.white54, fontSize: 12)),
-                        ],
-                      ),
-                    );
+                    final bytes = storageStats[name] ?? 0;
+                    return Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: isDark ? Colors.white.withOpacity(0.08) : Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: isDark ? Colors.white.withOpacity(0.1) : Colors.grey.shade200), boxShadow: isDark ? null : [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 10)]), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: (info['color'] as Color).withOpacity(0.2), borderRadius: BorderRadius.circular(12)), child: Icon(info['icon'] as IconData, color: info['color'] as Color)), const Spacer(), Text(name, style: TextStyle(color: isDark ? Colors.white : Colors.black, fontWeight: FontWeight.bold, fontSize: 16)), Text('${(info['ext'] as List).length} types • ${formatBytes(bytes)}', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey, fontSize: 12))]));
                   },
                 ),
-                const SizedBox(height: 20),
-                const Text('Recent Activity', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white)),
+                const SizedBox(height: 18),
+                Text('Storage Stats', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black)),
                 const SizedBox(height: 10),
-                if (history.isEmpty)
-                  Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.white.withOpacity(0.06), borderRadius: BorderRadius.circular(16)), child: const Row(children: [Icon(Icons.history, color: Colors.white54), SizedBox(width: 10), Expanded(child: Text('No sorting yet — tap SORT to start', style: TextStyle(color: Colors.white54)))]))
-                else
-                  ...history.take(5).map((h) => Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: Colors.white.withOpacity(0.08), borderRadius: BorderRadius.circular(14)), child: Row(children: [const Icon(Icons.check_circle, color: Colors.greenAccent), const SizedBox(width: 10), Expanded(child: Text(h, style: const TextStyle(color: Colors.white)))]))).toList(),
+                Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: isDark ? Colors.white.withOpacity(0.06) : Colors.white, borderRadius: BorderRadius.circular(16)), child: Column(children: [
+                  Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('Total sorted'), Text('$sortedCount files', style: const TextStyle(fontWeight: FontWeight.bold))]),
+                  const SizedBox(height: 6),
+                  Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('Total size in categories'), Text(formatBytes(storageStats.values.fold(0, (a,b) => a+b)), style: const TextStyle(fontWeight: FontWeight.bold))]),
+                  const SizedBox(height: 8),
+                  TextButton.icon(onPressed: updateStats, icon: const Icon(Icons.refresh, size: 16), label: const Text('Refresh Stats')),
+                ])),
+                const SizedBox(height: 18),
+                Text('Recent Activity', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black)),
+                const SizedBox(height: 10),
+                if (history.isEmpty) Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: isDark ? Colors.white.withOpacity(0.06) : Colors.white, borderRadius: BorderRadius.circular(16)), child: Row(children: [Icon(Icons.history, color: isDark ? Colors.white54 : Colors.grey), const SizedBox(width: 10), const Expanded(child: Text('No sorting yet — tap SORT to start'))]))
+                else ...history.take(5).map((h) => Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: isDark ? Colors.white.withOpacity(0.08) : Colors.white, borderRadius: BorderRadius.circular(14)), child: Row(children: [const Icon(Icons.check_circle, color: Colors.green), const SizedBox(width: 10), Expanded(child: Text(h))]))).toList(),
+                const SizedBox(height: 20),
+                Center(child: Text('PRO • Undo • Watcher • Custom Rules • Duplicates • Themes', style: TextStyle(color: isDark ? Colors.white38 : Colors.grey, fontSize: 12))),
               ],
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _chip(String t, IconData icon) {
+    return Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), decoration: BoxDecoration(color: Colors.white.withOpacity(0.12), borderRadius: BorderRadius.circular(20)), child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 14, color: Colors.white), const SizedBox(width: 4), Flexible(child: Text(t, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis))]));
+  }
+
+  Widget _actionCard(String title, String sub, IconData icon, VoidCallback onTap, Color c) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: widget.isDark ? Colors.white.withOpacity(0.08) : Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: widget.isDark ? Colors.white.withOpacity(0.1) : Colors.grey.shade200)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Icon(icon, color: c), const SizedBox(height: 8), Text(title, style: TextStyle(fontWeight: FontWeight.bold, color: widget.isDark ? Colors.white : Colors.black)), Text(sub, style: TextStyle(fontSize: 12, color: widget.isDark ? Colors.white54 : Colors.grey))])),
     );
   }
 }
