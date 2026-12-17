@@ -119,6 +119,7 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin {
+  String fileName(String path) => path.split(RegExp(r'[/\\]')).last;
   String status = 'Ready to organize ✨';
   int sortedCount = 0;
   bool isSorting = false;
@@ -144,7 +145,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
   Future<void> pickFolder() async {
     String? dir = await FilePicker.platform.getDirectoryPath();
-    if (dir != null) setState(() { pickedFolder = dir; status = 'Folder: ${dir.split('/').last}'; });
+    if (dir != null) setState(() { pickedFolder = dir; status = 'Folder: ${fileName(dir)}'; });
     await updateStats();
   }
 
@@ -178,7 +179,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     int done = 0; int moved = 0;
     List<Map<String,String>> moves = [];
     for (final file in files) {
-      final name = file.path.split('/').last;
+      final name = fileName(file.path);
       final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
       String target = 'Others';
       categories.forEach((cat, info) { if ((info['ext'] as List).contains(ext)) target = cat; });
@@ -221,7 +222,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     final root = Directory(pickedFolder!);
     await for (final e in root.list(recursive: true)) {
       if (e is File) {
-        final name = e.path.split('/').last;
+        final name = fileName(e.path);
         int size = 0; try { size = await e.length(); } catch (_) {}
         final key = '$name-$size';
         if (seen.containsKey(key)) { dups.add(e); } else { seen[key] = e; }
@@ -231,7 +232,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     if (dups.isNotEmpty) {
       showDialog(context: context, builder: (c) => AlertDialog(
         title: Text('Found ${dups.length} duplicates'),
-        content: SizedBox(height: 200, width: 300, child: ListView(children: dups.map((f) => Text(f.path.split('/').last)).toList())),
+        content: SizedBox(height: 200, width: 300, child: ListView(children: dups.map((f) => Text(fileName(f.path))).toList())),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c), child: const Text('Keep')),
           ElevatedButton(onPressed: () async { for (final f in dups) { try { await f.delete(); } catch (_) {} } Navigator.pop(c); setState(() { duplicates = []; status = 'Duplicates cleaned 🧹'; }); await updateStats(); }, child: const Text('Delete Duplicates')),
@@ -283,7 +284,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                 Row(children: [
                   _chip('$sortedCount sorted', Icons.check_circle),
                   const SizedBox(width: 8),
-                  _chip(pickedFolder == null ? 'No folder' : pickedFolder!.split('/').last, Icons.folder),
+                  _chip(pickedFolder == null ? 'No folder' : fileName(pickedFolder!), Icons.folder),
                   const Spacer(),
                   _chip(watcherOn ? 'Watcher ON 👀' : 'Watcher OFF', watcherOn ? Icons.visibility : Icons.visibility_off),
                 ]),

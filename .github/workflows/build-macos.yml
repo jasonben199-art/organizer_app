@@ -1,0 +1,25 @@
+name: Build macOS
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.0'
+          channel: stable
+      - run: flutter pub get
+      - run: flutter build macos --release
+      - name: Zip Mac app
+        run: |
+          APP=$(find build/macos/Build/Products/Release -maxdepth 1 -name "*.app" | head -n 1)
+          codesign --force --deep --sign - "$APP"
+          ditto -c -k --keepParent "$APP" organizer_app_macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-app
+          path: organizer_app_macos.zip
